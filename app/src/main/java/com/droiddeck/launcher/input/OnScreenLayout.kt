@@ -314,7 +314,11 @@ object OnScreenLayout {
                 val fitted = e.copy(x = (left + (e.x - gx) * referenceWidth * scale) / w, y = (top + (e.y - gy) * referenceHeight * scale) / h,
                     width = ew / w, height = eh / h)
                 // The editor's minimum size would expand a shrunken member out of the safe area.
-                placed[i] = if (scale < screenScale) fitted else fitted.bounded()
+                placed[i] = when {
+                    scale < screenScale -> fitted
+                    e.width < .03f || e.height < .03f -> fitted.fittedBounds()
+                    else -> fitted.bounded()
+                }
             }
         }
         return placed.map { it!! }

@@ -18,6 +18,42 @@ import org.robolectric.annotation.Config
 class InputLibraryTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val prefs get() = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
+
+    @Test fun olderReadersKeepProfilesAndNeverTurnBurstsIntoContinuousTurbo() {
+        val original = InputLibraries.read(context)
+        val button = InputSurfaceElement(InputControl.A, .8536f, .2f, .0264f, .1f, "hidden",
+            opacity = 0f, toggle = true, turbo = true, turboSettings = TurboSettings(15, 3))
+        val layout = SavedInputLayout("compat", "Controls", listOf(button,
+            button.copy(id = "off", opacity = .005f, turbo = false),
+            button.copy(id = "continuous", opacity = .5f, turboSettings = TurboSettings.DEFAULT)))
+        val saved = InputLibraries.update(context) { it.withLayout(layout) }
+        val document = JSONObject(prefs.getString("library", null)!!)
+        val layouts = document.getJSONArray("layouts")
+        val controls = (0 until layouts.length()).map { layouts.getJSONObject(it) }.single { it.getString("id") == layout.id }
+            .getJSONArray("elements")
+        assertEquals(saved, InputLibraries.read(context))
+        for (i in 0 until controls.length()) {
+            val value = controls.getJSONObject(i)
+            assertTrue(value.getDouble("elementOpacity").toFloat() in .01f..1f)
+            assertTrue(value.getDouble("width").toFloat() >= .03f)
+            assertEquals(i == 2, value.optBoolean("turbo", false))
+            assertEquals(i != 0, value.getBoolean("toggle"))
+            for (key in listOf("lowOpacity", "fittedBounds", "burstEnabled", "burstToggle", "turboRate", "turboCount")) value.remove(key)
+        }
+        val older = requireNotNull(InputLibraries.decode(document.toString()))
+        assertEquals(original.profiles, older.profiles)
+        assertEquals(original.layouts, older.layouts.filterNot { it.id == layout.id })
+        val keys = older.layouts.single { it.id == layout.id }.elements
+        assertTrue(keys.all { it == it.bounded() })
+        assertEquals(listOf(false, false, true), keys.map { it.turbo })
+        val first = controls.getJSONObject(0)
+        first.put("elementOpacity", 0).put("turbo", true).put("turboRate", 15).put("turboCount", 3)
+        val prior = requireNotNull(InputLibraries.decode(document.toString())).layouts.single { it.id == layout.id }.elements.first()
+        assertEquals(0f, prior.opacity, 0f)
+        assertTrue(prior.turbo)
+        assertEquals(TurboSettings(15, 3), prior.turboSettings)
+    }
+
     @Before fun reset() {
         for (name in listOf("input-profiles", "input-surfaces", "controller")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
     }

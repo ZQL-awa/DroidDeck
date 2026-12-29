@@ -268,7 +268,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var airTriggerGlow: com.droiddeck.launcher.ui.AirTriggerGlow? = null
     private var inputSettingsOpen by mutableStateOf(false)
     private var inputLayoutScope by mutableStateOf<com.droiddeck.launcher.ui.InputLayoutScope?>(null)
-    private var returnToControls = false
+    private var inputReturnPage: SessionDrawerPage? = null
     /** Which editor the input window shows; none means the full controller settings. */
     private var inputEditor by mutableStateOf<com.droiddeck.launcher.ui.InputEditorTarget?>(null)
     @Volatile private var inputUsesLocalActions = false
@@ -2095,7 +2095,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnDiskSpill: (Boolean) -> Unit = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on }
     private val menuOnTouch: (String) -> Unit = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() }
     private fun openInputSettings(layouts: Boolean) {
-        returnToControls = drawerOpen
+        inputReturnPage = drawerPage.takeIf { drawerOpen }
         inputLayoutScope = if (layouts) com.droiddeck.launcher.ui.InputLayoutScope(
             activeSessionMode() == SessionService.MODE_DESKTOP,
             inputGameKey()?.takeUnless { SessionState.inputForAllGames }?.let { it to inputGameName() }
@@ -5789,7 +5789,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 wasInherited = game != null && library.games[game]?.parts?.containsKey(role) != true,
             )
         }.onFailure { Toast.makeText(this, it.message ?: getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }.getOrNull()
-        returnToControls = drawerOpen
+        inputReturnPage = drawerPage.takeIf { drawerOpen }
         inputLayoutScope = null
         leaveImmersiveForDialog(); releasePads(); drawerOpen = false
         inputEditor = opened
@@ -5801,8 +5801,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         inputSettingsOpen = false
         inputEditor = null
         inputLayoutScope = null
-        if (returnToControls) drawerOpen = true
-        returnToControls = false
+        inputReturnPage?.let(::openDrawer)
+        inputReturnPage = null
         val edit = target?.takeIf { it.wasInherited }?.gameEdit
         if (edit != null) runCatching {
             val library = com.droiddeck.launcher.input.InputLibraries.read(this)

@@ -9,7 +9,7 @@ import java.util.UUID
 
 internal object InputButtonImages {
     const val DIR = "screenkeys"
-    private const val MAX_SIZE_PX = 512
+    const val MAX_SIZE_PX = 512
     private val filename = Regex("[A-Za-z0-9_.-]{1,128}")
     private val cache by lazy {
         object : android.util.LruCache<String, Bitmap>(4 * 1024 * 1024) {
@@ -32,7 +32,7 @@ internal object InputButtonImages {
         if (size <= 0) return null
         val options = BitmapFactory.Options().apply {
             inSampleSize = 1
-            while (size / inSampleSize > MAX_SIZE_PX) inSampleSize *= 2
+            while (size.toLong() > MAX_SIZE_PX.toLong() * inSampleSize) inSampleSize *= 2
         }
         return BitmapFactory.decodeFile(path, options)?.also { cache.put(path, it) }
     }

@@ -106,6 +106,25 @@ class InputSurfaceViewTest {
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun croppingAnArrowWithoutAKitUsesTheWholeDrawnButton() {
+        val context = RuntimeEnvironment.getApplication()
+        val stock = InputLibraries.read(context).layouts.first { it.id == InputLibraries.OVERLAY }
+        val arms = OnScreenLayout.editorElements(context, stock, 1600, 720).filter { it.dpadPiece }
+        val panel = InputSurfaceView(context, customLayout = arms)
+        panel.measure(View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+        panel.layout(0, 0, 1600, 720)
+        val arm = listOf(arms.first())
+        fun bounds(path: android.graphics.Path) = android.graphics.RectF().apply { path.computeBounds(this, false) }
+        val button = android.graphics.Path().also { panel.controlContour(arm, it) }
+        val preview = bounds(panel.imageWindow(arm, false))
+        assertTrue(preview.width() > 0f)
+        assertEquals(bounds(button), preview)
+        panel.updateStyle(InputSurfaceStyle(), PadKit.STEAM_DECK)
+        assertTrue(bounds(panel.imageWindow(arm, false)).width() < preview.width())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun invisibleNativeControlsFollowTheCrossStickAndShoulderContours() {
         val context = RuntimeEnvironment.getApplication()
         val stock = InputLibraries.read(context).layouts.first { it.id == InputLibraries.OVERLAY }
@@ -183,6 +202,20 @@ class InputSurfaceViewTest {
         assertTrue((0..20).none { plain.getPixel(it, 100) == Color.GREEN })
         bordered.recycle()
         plain.recycle()
+    }
+
+    @Test fun switchButtonNamesFollowStyledGlyphsButRespectRenames() {
+        val key = InputSurfaceElement(InputControl.A, .2f, .2f, .2f, .2f)
+        val panel = InputSurfaceView(RuntimeEnvironment.getApplication())
+        panel.updateStyle(InputSurfaceStyle(), PadKit.SWITCH_PRO)
+        fun label(element: InputSurfaceElement): String {
+            panel.updateCustomLayout(listOf(element))
+            return panel.findViewWithTag<View>(element).contentDescription.toString()
+        }
+        val styled = key.copy(labelStyle = InputLabelStyle(color = Color.RED))
+        assertEquals("B", label(styled))
+        assertEquals("B", label(key.copy(backgroundColor = Color.GREEN)))
+        assertEquals("Jump", label(styled.copy(name = "Jump")))
     }
 
     @Test fun accessibilityNamesFollowTheArtworkAndKeepCustomLabels() {

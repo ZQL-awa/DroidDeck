@@ -268,6 +268,10 @@ internal class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInput
 
     fun beginEdit(displayed: List<InputSurfaceElement>, aspect: Float, scaler: GamepadScaler? = gamepad) {
         checkpoint()
+        adoptFrame(displayed, aspect, scaler)
+    }
+
+    private fun adoptFrame(displayed: List<InputSurfaceElement>, aspect: Float, scaler: GamepadScaler? = gamepad) {
         if (multiple == null) toolsExpanded = false
         elements = OnScreenLayout.editorFrame(layout.copy(elements = elements), displayed)
         if (this.aspect > 0f && aspect > 0f && (this.aspect < 1f) != (aspect < 1f)) layoutScale = OnScreenLayout.oriented(layout, (aspect * 1000).roundToInt(), 1000).scale
@@ -369,10 +373,11 @@ internal class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInput
         if (existing == element) return
         if (existing != null && element.circular && existing.fixedAspect != 1f && element.fixedAspect == 1f &&
             shown.any { it.id == element.id }) {
-            if (!checkpointed) beginEdit(shown, shownAspect)
+            if (!checkpointed) checkpoint()
+            adoptFrame(shown, shownAspect)
             val current = elements.first { it.id == element.id }
             val fitted = element.copy(x = current.x, y = current.y, width = current.width, height = current.height)
-                .fitAspect(shownAspect, area).bounded()
+                .fitAspect(shownAspect, area).fittedBounds()
             elements = elements.map { if (it.id == fitted.id) fitted else it }
             pieceBase = null
             return
@@ -479,7 +484,7 @@ internal class SurfaceDraft(val layout: SavedInputLayout, val preset: SavedInput
         val changes = result.associateBy { it.id }
         elements = elements.map { e ->
             val item = changes[e.id] ?: return@map e
-            if (geometry) item.bounded() else item.copy(x = e.x, y = e.y, width = e.width, height = e.height)
+            if (geometry) item.fittedBounds() else item.copy(x = e.x, y = e.y, width = e.width, height = e.height)
         }
     }
 
@@ -703,8 +708,9 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                 }
                 remote -> SettingsPage(rememberMenuHost(), stringResource(R.string.input_editor_remote), ::leave,
                     lede = if (layoutUsers > 1) stringResource(R.string.input_editor_shared, layoutUsers) else savedLayout.name) {
-                    SurfaceToolbar(draft, ::save, ::leave)
-                    SurfaceSelection(draft)
+                    CompositionLocalProvider(LocalSurfaceDraft provides draft) {
+                        RemoteSurfaceControls(draft, ::save, ::leave)
+                    }
                 }
                 else -> Box(Modifier.fillMaxSize().then(if (editorFullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.systemBars))) {
                     val session = (host as? SessionActivity)?.takeIf { role == InputRole.PRIMARY }
@@ -734,16 +740,16 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
                             else FloatingSurfaceTools(draft, ::save, ::leave, scope)
                         }
                     }
-                    draft.palette?.let { colors ->
-                        ColorPickerDialog(colors.title, colors.initial, onDismiss = { draft.palette = null }, editor = colors) { color ->
-                            draft.editSelected { selected -> selected.map { colors.apply(it, color) } }
-                        }
-                    }
                     AnimatedVisibility(draft.testing, enter = fadeIn(Motion.tw(150)), exit = fadeOut(Motion.tw(100))) {
                         Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
                             LayoutTestMode(draft, role, bounds, transparent)
                         }
                     }
+                }
+            }
+            draft.palette?.let { colors ->
+                ColorPickerDialog(colors.title, colors.initial, onDismiss = { draft.palette = null }, editor = colors) { color ->
+                    draft.editSelected { selected -> selected.map { colors.apply(it, color) } }
                 }
             }
         }
@@ -1358,6 +1364,20 @@ private fun ElementPanelContents(draft: SurfaceDraft, element: InputSurfaceEleme
     }
 }
 
+@Composable
+internal fun RemoteSurfaceControls(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit) {
+    if (draft.multiple != null) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.fm_selected_count, draft.selectedItems.logicalControls().size))
+            EditorToolActions(draft, remote = true)
+        }
+        BatchControls(draft)
+    } else {
+        SurfaceToolbar(draft, onSave, onLeave)
+        SurfaceSelection(draft)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () -> Unit) {
@@ -1371,7 +1391,9 @@ private fun SurfaceToolbar(draft: SurfaceDraft, onSave: () -> Unit, onLeave: () 
         PrimaryButton(stringResource(R.string.input_editor_done), compact = true, onClick = onSave)
     }
     if (draft.elements.isNotEmpty()) PreviewSliderRow(stringResource(if (draft.element != null) R.string.flow_size_control else R.string.flow_size_layout), draft.scale, draft.scaleRange, step = 5,
-        format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) { if (draft.element != null) draft.scaleSelected(context, it) else draft.scaleAll(context, it) }
+        format = { "$it%" }, modifier = Modifier.testTag("input-editor-scale")) {
+        if (draft.multiple != null || draft.element != null) draft.scaleSelected(context, it) else draft.scaleAll(context, it)
+    }
     // One choice for both kinds of snapping: lining up with other controls, and lining up with other controls or a grid.
     val snapping = when { draft.grid == 50 -> "fine"; draft.grid == 25 -> "coarse"; draft.snap -> "controls"; else -> "off" }
     ChoiceRow(host, "editor-snap", stringResource(R.string.ctrl_editor_snap), null, listOf("off" to stringResource(R.string.widgets_off),

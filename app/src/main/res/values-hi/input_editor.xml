@@ -21,8 +21,8 @@
     <string name="editor_pick">नियंत्रण चुनने के लिए टैप करें या शुरू करने के लिए एक नियंत्रण दबाकर रखें।</string>
     <string name="editor_pressed">दबाया</string>
     <string name="editor_released">छोड़ा</string>
-    <string name="editor_rate">प्रति सेकंड दबाव</string>
-    <string name="editor_burst">प्रति बर्स्ट दबाव</string>
+    <string name="editor_rate">प्रति सेकंड बटन दबाने की संख्या</string>
+    <string name="editor_burst">प्रति बर्स्ट बटन दबाने की संख्या</string>
     <string name="editor_stroke">बॉर्डर का रंग</string>
     <string name="editor_stroke_width">बॉर्डर की चौड़ाई</string>
     <string name="editor_background_image">बैकग्राउंड इमेज</string>

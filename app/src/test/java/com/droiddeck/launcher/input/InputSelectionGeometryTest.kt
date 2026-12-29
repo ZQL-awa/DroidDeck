@@ -9,6 +9,27 @@ class InputSelectionGeometryTest {
     private val c = InputSurfaceElement(InputControl.X, .75f, .72f, .13f, .1f, "c")
     private val items = listOf(a, b, c)
 
+    @Test fun aSafeAreaFitSurvivesMovementAlignmentAndTheMinimumGroupScale() {
+        val area = EditorArea(.12f, .08f, .88f, .92f)
+        val small = a.copy(x = .8536f, width = .0264f)
+        val group = listOf(b, small)
+        val moved = group.inFrame(group.frame().copy(y = .1f))
+        val aligned = group.arranged(Arrange.RIGHT)
+        for (result in listOf(moved, aligned, group.inFrame(group.fitScale(.5f, area)))) {
+            assertEquals(small.width, result.last().width, .000001f)
+            assertEquals(b.width, result.first().width, .000001f)
+            assertTrue(result.all { it.x >= area.left && it.x + it.width <= area.right + .000001f })
+        }
+        assertEquals(area.right, aligned.first().x + b.width, .000001f)
+        val snapped = snapSurfaceElement(small.copy(x = .493f), emptyList(), .01f, .01f)
+        assertEquals(.5f, snapped.x!!, 0f)
+        assertEquals(small.width, snapped.element.width, 0f)
+        val tight = EditorArea(.45f, .1f, .65f, .9f)
+        val fitted = group.inFrame(group.fitScale(1f, tight))
+        assertEquals(tight.width, fitted.frame().width, .000001f)
+        assertEquals(b.width / small.width, fitted.first().width / fitted.last().width, .000001f)
+    }
+
     @Test fun circleKeepsItsCentreAndPixelDiameterOnWideDisplays() {
         for (aspect in listOf(16f / 9, 20f / 9, 21f / 9, 4f / 3)) {
             val placed = a.copy(buttonShape = InputButtonShape.CIRCLE).fitAspect(aspect)

@@ -225,9 +225,12 @@ class InputSurfaceView(
     private fun styleElement(view: View) {
         val element = view.tag as InputSurfaceElement
         val kit = artwork
-        view.contentDescription = if (view is HoldButton && kit != null && kit.artwork(element) && kit.native(element)) {
-            kit.name(element.control)
-        } else element.name
+        view.contentDescription = when {
+            view !is HoldButton || kit == null || !kit.native(element) -> element.name
+            kit.artwork(element) -> kit.name(element.control)
+            element.showLabel && element.image.isEmpty() -> kit.label(element.control)
+            else -> element.name
+        }
         view.alpha = surfaceStyle.opacity / 100f * element.opacity
         (view as? Surface)?.tint = element.backgroundColor ?: surfaceStyle.tint
         view.invalidate()
@@ -400,7 +403,7 @@ class InputSurfaceView(
 
     internal fun imageWindow(items: List<InputSurfaceElement>, background: Boolean): Path {
         val shape = Path()
-        if (!background && items.firstOrNull()?.dpadPiece == true && artworkDpad.isNotEmpty()) {
+        if (!background && artwork != null && items.firstOrNull()?.dpadPiece == true && artworkDpad.isNotEmpty()) {
             val button = artworkDpad.firstOrNull { (it.tag as InputSurfaceElement).id == items.first().id }
             button?.directionWindow(shape)
         } else controlContour(items, shape)

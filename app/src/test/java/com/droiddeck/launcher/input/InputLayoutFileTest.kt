@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.input
 
 import android.content.Context
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
@@ -58,6 +61,80 @@ class InputLayoutFileTest {
         InputLibraries.update(context) { it.withLayout(saved).withPreset(bindings) }
         assertEquals(saved, InputLibraries.read(context).layouts.single { it.id == saved.id })
         assertEquals(stock, InputLibraries.read(context).activeLayout(false, InputRole.PRIMARY))
+    }
+
+    private fun archiveWithImage(size: Int): ByteArray {
+        val file = InputButtonImages.file(context, "source.png")!!
+        file.parentFile?.mkdirs()
+        val image = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        file.outputStream().use { assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
+        image.recycle()
+        val element = InputSurfaceElement(InputControl.A, .1f, .2f, .2f, .3f, "a", image = file.name)
+        val layout = SavedInputLayout("source", "Source", listOf(element))
+        val bytes = java.io.ByteArrayOutputStream()
+        InputLayoutArchive.write(context, bytes, layout, SavedInputBindings("buttons", "Buttons", false, layout.id))
+        return bytes.toByteArray()
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun olderHighDensityImagesRoundTripAndStayUntilTheLastLayoutIsDeleted() {
+        val archive = archiveWithImage(560)
+        val (saved, bindings) = requireNotNull(InputLayoutArchive.read(context, archive.inputStream(), InputLayoutScreen.MAIN) { null })
+        val key = saved.elements.single()
+        val file = requireNotNull(InputButtonImages.file(context, key.image))
+        val bitmap = android.graphics.BitmapFactory.decodeFile(file.path)
+        assertTrue(bitmap.width in 1..512 && bitmap.width == bitmap.height)
+        bitmap.recycle()
+        assertTrue(InputButtonImages.file(context, "source.png")!!.isFile)
+        val other = saved.copy(id = "other", screen = InputLayoutScreen.SECONDARY, rotatedAspect = .5f,
+            elements = listOf(key.copy(image = "")),
+            rotated = listOf(key.copy(image = "", decoration = InputDecoration(backgroundImage = key.image))))
+        InputLibraries.update(context) { it.withLayout(saved).withPreset(bindings).withLayout(other) }
+        InputLibraries.update(context) { it.removeLayout(saved.id) }
+        assertTrue(file.exists())
+        InputLibraries.update(context) { it.removeLayout(other.id) }
+        assertFalse(file.exists())
+        assertTrue(InputButtonImages.file(context, "source.png")!!.exists())
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun cancellingAsTheStreamClosesOrRejectingTheSaveDiscardsOnlyStagedImages() = runBlocking {
+        val app = context
+        val bytes = archiveWithImage(40)
+        val dir = InputButtonImages.file(app, "source.png")!!.parentFile!!
+        val before = dir.list()!!.toSet()
+        val job = launch {
+            val importing = this
+            InputLayoutArchive.importInto(app, InputLayoutScreen.MAIN, {
+                object : java.io.ByteArrayInputStream(bytes) {
+                    override fun close() {
+                        super.close()
+                        importing.cancel()
+                    }
+                }
+            }, { null }) { error("Cancelled imports cannot change the library") }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertEquals(before, dir.list()!!.toSet())
+        assertFalse(InputLayoutArchive.importInto(app, InputLayoutScreen.MAIN, { bytes.inputStream() }, { null }) {
+            assertTrue(InputButtonImages.file(app, it.first.elements.single().image)!!.isFile)
+            false
+        })
+        assertEquals(before, dir.list()!!.toSet())
+    }
+
+    @Test fun startupSweepPreservesRecoveryDocumentsAndUnrelatedFiles() {
+        val files = List(2) { InputButtonImages.file(context, "layout_${newInputId()}.png")!! }
+        val unrelated = InputButtonImages.file(context, "key_${newInputId()}.png")!!
+        unrelated.parentFile?.mkdirs()
+        for (file in files + unrelated) file.writeBytes(byteArrayOf(1))
+        context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE).edit()
+            .putString("library-recovery.copy", JSONObject().put("image", files.first().name).toString()).commit()
+        InputLibraries.read(context)
+        assertTrue(files.first().isFile)
+        assertFalse(files.last().exists())
+        assertTrue(unrelated.isFile)
     }
 
     @Test fun invalidArchiveDoesNotFallBackToImportingPartialControls() {

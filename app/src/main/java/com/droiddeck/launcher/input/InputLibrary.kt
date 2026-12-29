@@ -463,7 +463,7 @@ data class InputLibrary(
                 require(e.labelStyle.scale in InputLabelStyle.SCALE)
                 require(!e.toggle && !e.turbo || e.kind == InputElementKind.BUTTON || e.kind == InputElementKind.TRIGGER)
                 require(listOf(e.x, e.y, e.width, e.height).all { it.isFinite() })
-                require(e == e.bounded())
+                require(e.width <= 1f && e.height <= 1f && e == e.fittedBounds())
                 require(if (e.id.startsWith("legacy:")) e.id == "legacy:${e.control.id}" && e.kind == InputElementKind.from(e.control)
                     else e.control == e.kind.control)
             }

@@ -24,8 +24,27 @@ object InputLibraries {
 
     private fun prefs(context: Context) = context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
 
+    private var sweptDirectory: java.io.File? = null
+
+    // Sweep once before the first archive write, never during another in-flight import.
+    @Synchronized
+    internal fun sweepImports(context: Context) {
+        val dir = java.io.File(context.filesDir, InputButtonImages.DIR)
+        if (sweptDirectory == dir) return
+        sweptDirectory = dir
+        val names = dir.list()?.asList() ?: return
+        if (names.isNotEmpty()) discardImports(context, names)
+    }
+
+    @Synchronized
+    internal fun discardImports(context: Context, names: Iterable<String>) {
+        // Includes recovery documents and both orientations of every saved layout.
+        InputLayoutArchive.discardUnused(context, names, prefs(context).all.values)
+    }
+
     @Synchronized
     fun read(context: Context): InputLibrary {
+        sweepImports(context)
         val p = prefs(context)
         val raw = p.getString(KEY, null)
         val decoded = raw?.let { decode(it, context) }
@@ -92,7 +111,10 @@ object InputLibraries {
         val stored = p.getString(KEY, null)
         val storedVersion = stored?.let { runCatching { JSONObject(it).getInt("version") }.getOrNull() }
         val invalid = stored != null && decode(stored, context) == null
-        val updated = change(read(context)).validate()
+        val previous = read(context)
+        val updated = change(previous).validate()
+        val removed = if (previous.layouts === updated.layouts) emptySet() else
+            InputLayoutArchive.importedImages(previous) - InputLayoutArchive.importedImages(updated)
         val backupKey = when {
             invalid || (storedVersion != null && storedVersion > VERSION) -> RECOVERY + UUID.nameUUIDFromBytes(stored!!.toByteArray(Charsets.UTF_8))
             stored != null && p.getString(KEY, null) == stored && storedVersion != null && storedVersion in redesignVersions -> REDESIGN_BACKUP
@@ -104,7 +126,8 @@ object InputLibraries {
             check(commitWithBackup(p, requireNotNull(stored), backupKey, encoded)) {
                 "Could not save the input library and its recovery copy."
             }
-        } else write(context, updated)
+        } else write(context, updated, durable = removed.isNotEmpty())
+        if (removed.isNotEmpty()) discardImports(context, removed)
         return updated
     }
 
@@ -116,10 +139,19 @@ object InputLibraries {
         return false
     }
 
-    private fun write(context: Context, library: InputLibrary) {
+    private fun write(context: Context, library: InputLibrary, durable: Boolean = false) {
         val encoded = encode(library.validate())
         require(encoded.length <= 2_000_000) { "The input library is too large to save." }
-        prefs(context).edit().putString(KEY, encoded).apply()
+        val p = prefs(context)
+        val edit = p.edit().putString(KEY, encoded)
+        if (!durable) edit.apply()
+        else {
+            val previous = p.getString(KEY, null)
+            if (!edit.commit()) {
+                p.edit().putString(KEY, previous).apply()
+                error("Could not save the input library.")
+            }
+        }
     }
 
     private fun migrate(context: Context): InputLibrary {
@@ -352,10 +384,18 @@ object InputLibraries {
 
     private fun encodeElements(list: List<InputSurfaceElement>) = JSONArray().also { elements ->
         for (e in list) {
+            // Keep the base fields readable by older builds that validate the entire library at once.
+            val legacy = if (e.width < .03f || e.height < .03f) e.bounded() else e
+            val burst = e.turbo && e.turboSettings.count > 0
             val o = JSONObject().put("id", e.id).put("kind", e.kind.name)
-                .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
-                .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
-                .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
+                .put("control", e.control.id).put("name", e.name).put("x", legacy.x.toDouble()).put("y", legacy.y.toDouble())
+                .put("width", legacy.width.toDouble()).put("height", legacy.height.toDouble()).put("floating", e.floating)
+                .put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures)
+                .put("toggle", e.toggle && !burst).put("icon", e.icon).put("image", e.image)
+                .put("elementOpacity", e.opacity.toDouble().coerceAtLeast(.01)).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
+            if (legacy !== e) o.put("fittedBounds", JSONArray().put(e.x.toDouble()).put(e.y.toDouble())
+                .put(e.width.toDouble()).put(e.height.toDouble()))
+            if (e.opacity < .01f) o.put("lowOpacity", e.opacity.toDouble())
             if (e.adaptiveCapture != null) o.put("adaptiveCapture", e.adaptiveCapture)
             if (e.buttonStyle != InputButtonStyle.AUTO) o.put("buttonStyle", e.buttonStyle.name)
             e.backgroundColor?.let { o.put("backgroundColor", it) }
@@ -376,7 +416,9 @@ object InputLibraries {
             if (e.stickShape != InputStickShape.STICK) o.put("stickShape", e.stickShape.name)
             if (e.dpadWays != InputDpadWays.EIGHT) o.put("dpadWays", e.dpadWays.name)
             if (e.dpadStyle != InputDpadStyle.CROSS) o.put("dpadStyle", e.dpadStyle.name)
-            if (e.turbo) o.put("turbo", e.turbo)
+            // Old readers have no stop count, so a finite burst must degrade to a momentary press.
+            if (burst) o.put("burstEnabled", true).put("burstToggle", e.toggle)
+            else if (e.turbo) o.put("turbo", true)
             if (e.turboSettings != TurboSettings.DEFAULT) {
                 o.put("turboRate", e.turboSettings.rate).put("turboCount", e.turboSettings.count)
             }
@@ -387,13 +429,19 @@ object InputLibraries {
     }
 
     private fun decodeElements(array: JSONArray) = array.objects(64).map { e ->
-        InputSurfaceElement(requireNotNull(InputControl.fromId(e.getString("control"))), e.getDouble("x").toFloat(),
-            e.getDouble("y").toFloat(), e.getDouble("width").toFloat(), e.getDouble("height").toFloat(),
+        val bounds = e.optJSONArray("fittedBounds")
+        val count = e.optInt("turboCount", 0).coerceIn(TurboSettings.COUNT)
+        val burst = count > 0 && e.optBoolean("burstEnabled", false)
+        InputSurfaceElement(requireNotNull(InputControl.fromId(e.getString("control"))),
+            (bounds?.getDouble(0) ?: e.getDouble("x")).toFloat(), (bounds?.getDouble(1) ?: e.getDouble("y")).toFloat(),
+            (bounds?.getDouble(2) ?: e.getDouble("width")).toFloat(), (bounds?.getDouble(3) ?: e.getDouble("height")).toFloat(),
             e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
-            e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
-            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)),
+            e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false),
+            e.optBoolean(if (burst) "burstToggle" else "toggle", false), e.optInt("icon", 0), e.optString("image", ""),
+            e.optDouble("lowOpacity", e.optDouble("elementOpacity", 1.0)).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)),
             runCatching { InputButtonStyle.valueOf(e.optString("buttonStyle", InputButtonStyle.AUTO.name)) }.getOrDefault(InputButtonStyle.AUTO), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
-            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false), e.optBoolean("turbo", false),
+            if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false),
+            e.optBoolean("turbo", false) || burst,
             runCatching { InputStickShape.valueOf(e.optString("stickShape", InputStickShape.STICK.name)) }.getOrDefault(InputStickShape.STICK),
             runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT),
             runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS),
@@ -410,8 +458,7 @@ object InputLibraries {
                 (e.opt("strokeDp") as? Number)?.toInt()?.coerceIn(InputDecoration.WIDTH),
                 e.crop("backgroundCrop") ?: InputImageCrop()),
             imageCrop = e.crop("imageCrop"),
-            turboSettings = TurboSettings(e.optInt("turboRate", TurboSettings.DEFAULT.rate).coerceIn(TurboSettings.RATE),
-                e.optInt("turboCount", 0).coerceIn(TurboSettings.COUNT)))
+            turboSettings = TurboSettings(e.optInt("turboRate", TurboSettings.DEFAULT.rate).coerceIn(TurboSettings.RATE), count))
     }
 
     private fun decodeSafeArea(layout: JSONObject): InputSafeArea {

@@ -26,8 +26,8 @@
     <string name="editor_stroke">Kantfarve</string>
     <string name="editor_stroke_width">Kantbredde</string>
     <string name="editor_background_image">Baggrundsbillede</string>
-    <string name="editor_reset_style">Nulstil typografier</string>
-    <string name="editor_reset_both">Nulstil placeringer og typografier</string>
+    <string name="editor_reset_style">Nulstil stile</string>
+    <string name="editor_reset_both">Nulstil placeringer og stile</string>
     <string name="editor_edges">Alle kanter</string>
     <string name="editor_edge_top">Øverst</string>
     <string name="editor_edge_bottom">Nederst</string>
@@ -39,9 +39,9 @@
     <string name="layout_share_pad">Del knapper på den fysiske controller</string>
     <string name="layout_shared">Knapper synkroniseres. Berøringslayout forbliver separate.</string>
     <string name="layout_independent">Kun denne kopi ændres.</string>
-    <string name="layout_linked">Placeringer og typografier synkroniseres. Handlinger er separate.</string>
+    <string name="layout_linked">Placeringer og stile synkroniseres. Handlinger er separate.</string>
     <string name="layout_for_game">Erstat kun berøringslayoutet i dette spil.</string>
-    <string name="layout_full">Layout, handlinger, typografier og billeder</string>
+    <string name="layout_full">Layout, handlinger, stile og billeder</string>
     <string name="layout_keys_only">Kun kompatible tastaturbindinger</string>
     <string name="layout_community_source">Winlator på GitHub · Kun download ↗</string>
 </resources>

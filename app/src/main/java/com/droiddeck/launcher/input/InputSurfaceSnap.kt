@@ -13,12 +13,12 @@ internal fun snapSurfaceElement(element: InputSurfaceElement, others: List<Input
         val offset = candidate.first
         val nextStart = if (high) start else start + offset
         val nextSize = when { low -> size - offset; high -> size + offset; else -> size }
-        if (nextStart < 0f || nextSize < .03f || nextStart + nextSize > 1.00001f) return Triple(start, size, null)
+        if (nextStart < 0f || nextSize < minOf(.03f, size) || nextStart + nextSize > 1.00001f) return Triple(start, size, null)
         return Triple(nextStart.coerceAtLeast(0f), nextSize, candidate.second)
     }
     val xTargets = listOf(0f, .5f, 1f) + others.flatMap { listOf(it.x, it.x + it.width / 2f, it.x + it.width) }
     val yTargets = listOf(0f, .5f, 1f) + others.flatMap { listOf(it.y, it.y + it.height / 2f, it.y + it.height) }
     val x = axis(element.x, element.width, xTargets, thresholdX, corner and 1 != 0, corner and 2 != 0)
     val y = axis(element.y, element.height, yTargets, thresholdY, corner and 4 != 0, corner and 8 != 0)
-    return SurfaceSnapResult(element.copy(x = x.first, y = y.first, width = x.second, height = y.second).bounded(), x.third, y.third)
+    return SurfaceSnapResult(element.copy(x = x.first, y = y.first, width = x.second, height = y.second).fittedBounds(), x.third, y.third)
 }

@@ -1,7 +1,11 @@
 package com.droiddeck.launcher.input
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -21,6 +25,38 @@ internal object InputLayoutArchive {
     private fun images(layout: SavedInputLayout) = (layout.elements + layout.rotated)
         .flatMap { listOf(it.image, it.decoration.backgroundImage) }.filter(String::isNotEmpty).distinct()
 
+    private val managed = Regex("layout_[0-9a-f-]{36}\\.png")
+
+    internal fun importedImages(library: InputLibrary) = library.layouts.flatMap(::images).filterTo(mutableSetOf(), managed::matches)
+
+    internal fun discardUnused(context: Context, names: Iterable<String>, documents: Collection<*>) {
+        for (name in names) {
+            if (managed.matches(name) && documents.none { it is String && name in it })
+                InputButtonImages.discardImport(context, name)
+        }
+    }
+
+    private fun BitmapFactory.Options.portable() = outMimeType == "image/png" &&
+        outWidth in 1..InputButtonImages.MAX_SIZE_PX && outHeight in 1..InputButtonImages.MAX_SIZE_PX
+
+    private fun portableImage(context: Context, name: String): ByteArray {
+        val file = requireNotNull(InputButtonImages.file(context, name))
+        if (file.length() in 1L..MAX_IMAGE.toLong()) {
+            val bytes = file.inputStream().use { it.readLimited(MAX_IMAGE) }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.portable()) {
+                requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)).recycle()
+                return bytes
+            }
+        }
+        // Older imports scaled with display density and can exceed the portable resolution.
+        val bitmap = requireNotNull(InputButtonImages.load(context, name))
+        val out = ByteArrayOutputStream()
+        require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) && out.size() <= MAX_IMAGE)
+        return out.toByteArray()
+    }
+
     fun write(context: Context, output: OutputStream, layout: SavedInputLayout, bindings: SavedInputBindings) {
         require(layout.editable && bindings.compatible(layout))
         val metadata = JSONObject().put("version", 1)
@@ -33,10 +69,9 @@ internal object InputLayoutArchive {
             zip.write(metadata)
             zip.closeEntry()
             for ((index, name) in images(layout).withIndex()) {
-                val file = requireNotNull(InputButtonImages.file(context, name))
-                require(file.length() in 1L..MAX_IMAGE.toLong())
+                val image = portableImage(context, name)
                 zip.putNextEntry(ZipEntry("$index.png"))
-                file.inputStream().use { it.copyTo(zip) }
+                zip.write(image)
                 zip.closeEntry()
             }
         }
@@ -76,9 +111,10 @@ internal object InputLayoutArchive {
                     val data = zip.readLimited(MAX_IMAGE)
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-                    require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..512 && bounds.outHeight in 1..512)
+                    require(bounds.portable())
                     requireNotNull(BitmapFactory.decodeByteArray(data, 0, data.size)).recycle()
-                    val local = "key_${newInputId()}.png"
+                    if (files.isEmpty()) InputLibraries.sweepImports(context)
+                    val local = "layout_${newInputId()}.png"
                     files[name] = local
                     requireNotNull(InputButtonImages.file(context, local)).apply {
                         parentFile?.mkdirs()
@@ -100,7 +136,24 @@ internal object InputLayoutArchive {
         }
     }
 
-    fun discard(context: Context, layout: SavedInputLayout) {
-        images(layout).forEach { InputButtonImages.discardImport(context, it) }
+    suspend fun importInto(context: Context, screen: InputLayoutScreen, open: () -> InputStream?,
+        legacy: (String) -> Pair<SavedInputLayout, SavedInputBindings>?,
+        accept: (Pair<SavedInputLayout, SavedInputBindings>) -> Boolean): Boolean {
+        var staged: SavedInputLayout? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                open()?.use { input ->
+                    read(context, input, screen, legacy)?.also { staged = it.first }
+                }
+            } ?: return false
+            if (!accept(result)) return false
+            staged = null
+            return true
+        } finally {
+            // Cancellation may prevent withContext from delivering the decoded result.
+            staged?.let { layout ->
+                withContext(NonCancellable + Dispatchers.IO) { InputLibraries.discardImports(context, images(layout)) }
+            }
+        }
     }
 }

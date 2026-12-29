@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.session.SessionPrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -199,21 +200,20 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
         val style = layout?.style ?: InputSurfaceStyle()
         val fallback = context.getString(R.string.ctrl_layout)
         scope.launch {
-            val imported = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        InputLayoutArchive.read(context, input, screen) { raw ->
-                            val name = layoutFileName(context, uri) ?: fallback
-                            if (WinlatorLayouts.isIcp(raw) && WinlatorLayouts.needsConversion(raw))
-                                WinlatorLayouts.import(raw, name, screen, metrics.widthPixels, metrics.heightPixels)
-                            else InputLayoutFile.import(context, raw, name, screen, style,
-                                metrics.widthPixels, metrics.heightPixels, metrics.density)
-                        }
-                    }
-                }.getOrNull()
+            val imported = try {
+                InputLayoutArchive.importInto(context, screen, { context.contentResolver.openInputStream(uri) }, { raw ->
+                    val name = layoutFileName(context, uri) ?: fallback
+                    if (WinlatorLayouts.isIcp(raw) && WinlatorLayouts.needsConversion(raw))
+                        WinlatorLayouts.import(raw, name, screen, metrics.widthPixels, metrics.heightPixels)
+                    else InputLayoutFile.import(context, raw, name, screen, style,
+                        metrics.widthPixels, metrics.heightPixels, metrics.density)
+                }, ::useImported)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
             }
-            if (imported == null) error = context.getString(R.string.input_layout_import_failed)
-            else if (!useImported(imported)) InputLayoutArchive.discard(context, imported.first)
+            if (!imported && error == null) error = context.getString(R.string.input_layout_import_failed)
         }
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -571,7 +571,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                     Box(Modifier.padding(top = 6.dp, bottom = 2.dp)) {
                         SheetChips(listOf(stringResource(R.string.flow_mine), stringResource(R.string.flow_community)), if (community) 1 else 0) { community = it == 1 }
                     }
-                    if (community) CommunityLayouts(role) { imported ->
+                    if (community) CommunityLayouts(role, importOnly = layoutScope?.game != null) { imported ->
                         if (useImported(imported)) community = false
                     } else {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

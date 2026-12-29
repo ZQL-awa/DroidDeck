@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.agent.AgentDrawer
+import com.droiddeck.launcher.input.JoyConPadTest
+import com.droiddeck.launcher.input.SessionInputPointerTest
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
 import org.junit.After
@@ -103,6 +105,28 @@ class SessionDrawerDefaultTabTest {
         setDrawerOpen(activity, false)
         setDrawerOpen(activity, true)
         assertEquals(SessionDrawerPage.HUD, drawerPage(activity))
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["com.droiddeck.launcher.input.FakeInputWriter"],
+        shadows = [JoyConPadTest.RecordingWriter::class, SessionInputPointerTest.CompositorShadow::class])
+    fun returningFromLayoutsPreservesTheTabEvenWithADifferentDefault() {
+        DrawerPages.rearrange(context, offeredDrawerPages(hasAgent = false).toMutableList().apply {
+            remove(SessionDrawerPage.SESSION)
+            add(0, SessionDrawerPage.SESSION)
+        })
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        setDrawerOpen(activity, true)
+        assertEquals(SessionDrawerPage.SESSION, drawerPage(activity))
+        setDrawerPage(activity, SessionDrawerPage.CONTROLLER)
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "openInputSettings",
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        ReflectionHelpers.callInstanceMethod<Unit>(activity, "closeInputEditor")
+        assertTrue(drawerOpen(activity))
+        assertEquals(SessionDrawerPage.CONTROLLER, drawerPage(activity))
+        setDrawerOpen(activity, false)
+        setDrawerOpen(activity, true)
+        assertEquals(SessionDrawerPage.SESSION, drawerPage(activity))
     }
 
     @Test

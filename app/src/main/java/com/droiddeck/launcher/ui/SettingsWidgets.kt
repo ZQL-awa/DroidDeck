@@ -324,7 +324,7 @@ private fun PassTriggerMotion(host: android.view.View) {
 @Composable
 fun AnchoredMenu(
     open: Boolean, onDismiss: () -> Unit, title: String? = null, note: String? = null,
-    compact: Boolean = false, minWidth: Dp = 96.dp,
+    compact: Boolean = false, minWidth: Dp = 96.dp, fitContent: Boolean = true,
     content: @Composable ColumnScope.(FocusRequester) -> Unit,
 ) {
     val state = remember { MutableTransitionState(false) }
@@ -377,9 +377,11 @@ fun AnchoredMenu(
         ) {
             val maxHeight = (configuration.screenHeightDp * 0.86f).dp
             val maxWidth = minOf(if (compact) 260.dp else 340.dp, (configuration.screenWidthDp - 16).coerceAtLeast(1).dp)
+            // Responsive children such as TabStrip need real constraints and cannot report intrinsic widths.
+            val width = if (fitContent) Modifier.widthIn(min = minOf(minWidth, maxWidth), max = maxWidth)
+                .width(androidx.compose.foundation.layout.IntrinsicSize.Max) else Modifier.width(maxWidth)
             Column(
-                modifier = Modifier
-                    .widthIn(min = minOf(minWidth, maxWidth), max = maxWidth).width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                modifier = width
                     .heightIn(max = maxHeight)
                     .shadow(24.dp, RowShape, ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(RowShape)

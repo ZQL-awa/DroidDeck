@@ -18,7 +18,7 @@ internal val InputSurfaceElement.fixedAspect get() = if (circular && (lockedAspe
 internal fun InputSurfaceElement.fitAspect(screenAspect: Float, area: EditorArea = EditorArea()): InputSurfaceElement {
     val ratio = (fixedAspect ?: return this) / screenAspect
     if (!ratio.isFinite() || ratio <= 0f || abs(width / height - ratio) < .00001f) return this
-    val minHeight = max(.03f, .03f / ratio)
+    val minHeight = max(min(height, .03f), min(width, .03f) / ratio)
     val maxHeight = min(area.height, area.width / ratio).coerceAtLeast(0f)
     val h = min(height, width / ratio).coerceIn(min(minHeight, maxHeight), maxHeight)
     val w = h * ratio
@@ -30,12 +30,18 @@ internal fun List<InputSurfaceElement>.logicalControls(): List<List<InputSurface
     return mapNotNull { if (!it.dpadPiece) listOf(it) else if (it == pad.first()) pad else null }
 }
 
+// A safe-area fit can make an individual member smaller than the resize handles allow.
+internal fun InputSurfaceElement.fittedBounds(): InputSurfaceElement {
+    if (width >= .03f && height >= .03f || width <= 0f || height <= 0f) return bounded()
+    return EditorArea().place(this, x, y)
+}
+
 internal fun List<InputSurfaceElement>.inFrame(target: InputSurfaceElement): List<InputSurfaceElement> {
     val old = frame()
     val sx = target.width / old.width
     val sy = target.height / old.height
     return map { it.copy(x = target.x + (it.x - old.x) * sx, y = target.y + (it.y - old.y) * sy,
-        width = it.width * sx, height = it.height * sy).bounded() }
+        width = it.width * sx, height = it.height * sy).fittedBounds() }
 }
 
 internal fun List<InputSurfaceElement>.fitScale(factor: Float, area: EditorArea, corner: Int = 0): InputSurfaceElement {
@@ -45,7 +51,7 @@ internal fun List<InputSurfaceElement>.fitScale(factor: Float, area: EditorArea,
     val maxW = if (corner == 0) area.width else if (left) box.x + box.width - area.left else area.right - box.x
     val maxH = if (corner == 0) area.height else if (top) box.y + box.height - area.top else area.bottom - box.y
     val maxScale = min(maxW / box.width, maxH / box.height).coerceAtLeast(0f)
-    val minScale = .03f / minOf { min(it.width, it.height) }
+    val minScale = min(1f, .03f / minOf { min(it.width, it.height) })
     val scale = factor.coerceIn(min(minScale, maxScale), maxScale)
     val w = box.width * scale
     val h = box.height * scale
@@ -87,7 +93,7 @@ internal fun List<InputSurfaceElement>.arranged(mode: Arrange): List<InputSurfac
         offset += gap + if (horizontal) e.width else e.height
         if (x < box.x - .00001f || x + e.width > box.x + box.width + .00001f ||
             y < box.y - .00001f || y + e.height > box.y + box.height + .00001f) return this
-        group.map { it.copy(x = it.x + (x - e.x), y = it.y + (y - e.y)).bounded() }
+        group.map { it.copy(x = it.x + (x - e.x), y = it.y + (y - e.y)).fittedBounds() }
     }.associateBy { it.id }
     return map { moved.getValue(it.id) }
 }

@@ -39,7 +39,7 @@ private fun fetchText(url: String): String? = runCatching {
 
 /** Shared Winlator layouts: the list, a preview of one as it would sit on this screen, and Use. */
 @Composable
-internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, SavedInputBindings>) -> Unit) {
+internal fun CommunityLayouts(role: InputRole, importOnly: Boolean = false, onUse: (Pair<SavedInputLayout, SavedInputBindings>) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var names by remember { mutableStateOf<List<String>?>(null) }
@@ -84,7 +84,8 @@ internal fun CommunityLayouts(role: InputRole, onUse: (Pair<SavedInputLayout, Sa
                                 loading = null
                             }
                         }
-                        else PrimaryButton(stringResource(R.string.flow_use), compact = true, modifier = Modifier.testTag("community-use-$title")) { onUse(preview) }
+                        else PrimaryButton(stringResource(if (importOnly) R.string.boot_movie_import else R.string.flow_use),
+                            compact = true, modifier = Modifier.testTag("community-use-$title")) { onUse(preview) }
                     }
                 }
             }

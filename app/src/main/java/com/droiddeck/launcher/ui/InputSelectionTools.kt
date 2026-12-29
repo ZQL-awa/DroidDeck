@@ -119,9 +119,9 @@ internal fun TestLayoutButton(draft: SurfaceDraft) {
 }
 
 @Composable
-internal fun EditorToolActions(draft: SurfaceDraft) {
+internal fun EditorToolActions(draft: SurfaceDraft, remote: Boolean = false) {
     if (draft.multiple != null) {
-        if (draft.toolsExpanded) {
+        if (remote || draft.toolsExpanded) {
             Tool(R.string.soundtracks_select_all, Icons.Default.SelectAll, "select-all") {
                 draft.selectMany(draft.shown.map { it.id }.toSet())
             }
@@ -130,7 +130,7 @@ internal fun EditorToolActions(draft: SurfaceDraft) {
             }
         }
         Tool(R.string.input_editor_undo, Icons.AutoMirrored.Filled.Undo, "batch-undo", draft.history.isNotEmpty()) { draft.undo() }
-        TestLayoutButton(draft)
+        if (!remote) TestLayoutButton(draft)
         Tool(R.string.common_close, Icons.Default.Close, "multi-close") { draft.selectMany(null) }
     } else if (draft.finding) {
         Tool(R.string.input_editor_undo, Icons.AutoMirrored.Filled.Undo, "invisible-undo", draft.history.isNotEmpty()) { draft.undo() }

@@ -1660,7 +1660,8 @@ private fun AirTriggerActionRow(
         ValueChip(actions.first { it.first == action }.second, open, enabled, modifier = chipModifier.testTag("setting-$key")) {
             host.open = if (open) null else key
         }
-        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label) { first ->
+        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label,
+            fitContent = !rateOpen) { first ->
             val arrowFocus = remember { FocusRequester() }
             val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
             var shown by remember { mutableStateOf(rateOpen) }
@@ -2698,7 +2699,7 @@ internal fun ComponentDownloadsDrawerGroup(
                         host.open = if (open) null else key
                     }
                     AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null },
-                        title = ComponentsManager.LABEL.getValue(comp)) { firstItemFocus ->
+                        title = ComponentsManager.LABEL.getValue(comp), fitContent = false) { firstItemFocus ->
                         val pairs = ComponentsManager.nightlyPairs(items)
                         val rows = items.filter { it !in pairs.values }
                         fun shown(row: ComponentsManager.CatalogItem) = pairs[row]?.takeIf { nightlyPicked[row.file] == true } ?: row

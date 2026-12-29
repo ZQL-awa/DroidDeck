@@ -2,6 +2,9 @@ package com.droiddeck.launcher.ui
 
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import com.droiddeck.launcher.R
@@ -147,6 +150,28 @@ class InputEditorToolsTest {
         ui.runOnIdle { assertEquals(TurboSettings(18, 60), saved().first().turboSettings) }
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun focusingCancelDoesNotCommitTurboOrAddAnUndoStep() {
+        val draft = SurfaceDraft(SavedInputLayout("tools", "Tools", listOf(a.copy(turbo = true), b, c), aspect = 2f), bindings)
+        lateinit var inputMode: InputModeManager
+        ui.setContent { DroidDeckTheme {
+            inputMode = LocalInputModeManager.current
+            SettingsPage(rememberMenuHost(), draft.layout.name, {}) {
+                InputElementProperties(draft.elements.first(), page = ElementPage.MORE) { draft.update(it) }
+            }
+        } }
+        tag("turbo-rate-value").performScrollTo().performTouchInput { doubleClick() }
+        tag("turbo-rate-input").performTextReplacement("22")
+        ui.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        tag("turbo-rate-cancel").performSemanticsAction(SemanticsActions.RequestFocus)
+        tag("turbo-rate-cancel").assertIsFocused().performClick()
+        tag("turbo-rate-value").assertTextEquals("10")
+        ui.runOnIdle {
+            assertTrue(draft.history.isEmpty())
+            assertEquals(TurboSettings.DEFAULT, draft.elements.first().turboSettings)
+        }
+    }
+
     @Test fun invalidOrCancelledTurboInputDoesNotChangeTheDraftAndDoneCommitsFocusedDigits() {
         open(listOf(a.copy(turbo = true), b, c), initial = a.id)
         click("editor-more")
@@ -183,6 +208,54 @@ class InputEditorToolsTest {
         assertEquals(before, shown())
         text(R.string.input_editor_done).performClick()
         ui.runOnIdle { assertEquals(bindings.elements, InputLibraries.read(context).preset(bindings.id).elements) }
+    }
+
+    @Test fun remoteMultiSelectionScalesOnlyTheChosenControlsAndCanBeClosed() {
+        val draft = SurfaceDraft(SavedInputLayout("tools", "Tools", items, aspect = 2f), bindings)
+        draft.canvas = androidx.compose.ui.unit.IntSize(900, 450)
+        draft.shown = items
+        draft.selectMany(setOf(a.id, b.id))
+        ui.setContent { DroidDeckTheme {
+            SettingsPage(rememberMenuHost(), context.getString(R.string.input_editor_remote), {}, lede = draft.layout.name) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalSurfaceDraft provides draft) {
+                    RemoteSurfaceControls(draft, {}, {})
+                }
+            }
+        } }
+        tag("editor-scale").assertDoesNotExist()
+        progress("input-batch-size", 75f)
+        ui.runOnIdle {
+            assertEquals(a.width * .75f, draft.elements[0].width, .00001f)
+            assertEquals(b.height * .75f, draft.elements[1].height, .00001f)
+            assertEquals(c, draft.elements[2])
+            assertEquals(1, draft.history.size)
+        }
+        click("batch-undo")
+        click("multi-close")
+        tag("editor-scale").assertExists()
+        ui.runOnIdle { assertEquals(items, draft.elements) }
+    }
+
+    @Test fun remoteCircleUsesTheVisibleFrameWithOneUndoJustLikeAnInlineEdit() {
+        val layout = SavedInputLayout("tools", "Tools", items, aspect = 2f)
+        fun change(remote: Boolean): SurfaceDraft {
+            val draft = SurfaceDraft(layout, bindings)
+            draft.canvas = androidx.compose.ui.unit.IntSize(1200, 450)
+            draft.shown = listOf(a.copy(x = .2f, width = .12f), b.copy(x = .64f), c)
+            if (remote) draft.checkpoint()
+            draft.update(a.copy(buttonShape = InputButtonShape.CIRCLE, lockedAspect = 1f), checkpointed = remote)
+            return draft
+        }
+        val remote = change(true)
+        assertEquals(change(false).elements, remote.elements)
+        assertEquals(1200f / 450, remote.aspect, .00001f)
+        val circle = remote.elements.first()
+        assertEquals(circle.width * 1200, circle.height * 450, .001f)
+        assertEquals(.26f, circle.x + circle.width / 2, .00001f)
+        assertEquals(1, remote.history.size)
+        remote.undo()
+        assertEquals(items, remote.elements)
+        assertEquals(layout.aspect, remote.aspect, 0f)
     }
 
     @Test fun resetBothRestoresStockGeometryAndStyleWithoutDroppingCustomControlsOrTurbo() {
